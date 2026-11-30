@@ -348,6 +348,48 @@ function myView(data, person, month, saved, isAdmin) {
   };
 }
 
+/* ---------------------------------------------------------------------------- the public Time Allocation Tool */
+
+/**
+ * GET /api/time-allocation/people?month=YYYY-MM, open to anyone with no sign-in: the public Time
+ * Allocation Tool (public/time-allocation/). For each named person, their project percents in force that
+ * month, plus the month's working days (weekdays less holidays) for the page's default. Nothing else on the
+ * Salary Allocation lists leaves this route: no emails, positions, teams, managers, funding types, ids,
+ * saved hours or open positions. Reads only, so a visit never creates or changes the lists.
+ */
+export async function handleTimeAllocationApi(route, request, env) {
+  if (route !== "people" || request.method !== "GET") return json({ error: "Not found." }, 404);
+  const url = new URL(request.url);
+  const month = isMonth(url.searchParams.get("month")) ? url.searchParams.get("month") : new Date().toISOString().slice(0, 7);
+  let data = null;
+  try { data = JSON.parse((await env.BOX_KV.get(DATA_KEY)) || "null"); } catch { data = null; }
+  const people = data ? publicAllocations(data, month) : [];
+  return json({ month, workingDays: workingDays(data ? data.holidays || [] : [], month), people });
+}
+
+/** Each named person with an allocation that month: { name, allocation: [{ project, pct }] }, by name. */
+export function publicAllocations(data, month) {
+  const projects = new Map((data.projects || []).map((p) => [p.id, text(p.name)]));
+  return (data.people || []).filter((p) => text(p.first) || text(p.last)).map((p) => {
+    const entry = allocationFor(p, month);
+    const allocation = (entry ? entry.lines : []).filter((l) => projects.has(l.projectId) && Number(l.pct) > 0)
+      .map((l) => ({ project: projects.get(l.projectId), pct: round2(Number(l.pct)) }))
+      .sort((a, b) => a.project.localeCompare(b.project));
+    return { name: personName(p), allocation };
+  }).filter((p) => p.allocation.length).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Weekdays in a month, less the weekday holidays on the Salary Allocation calendar. */
+export function workingDays(holidays, month) {
+  const [y, m] = month.split("-").map(Number);
+  let days = 0;
+  for (let d = 1; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) {
+    const w = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if (w !== 0 && w !== 6) days++;
+  }
+  return days - holidaysInMonth(holidays, month).length;
+}
+
 /* ---------------------------------------------------------------------------- the router */
 
 export async function handleSalaryAllocationApi(route, request, env) {

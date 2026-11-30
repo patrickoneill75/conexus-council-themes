@@ -6113,7 +6113,13 @@ test("access: every control panel page checks that app's admin, and the staff pa
   assert.deepEqual(gate("admin/settings.html"), ["", "overall"]);
   // Every app's control panel is covered: none added to apps.js without one here.
   const apps = fs.readFileSync(path.join(root, "apps.js"), "utf8");
-  for (const [, id] of apps.matchAll(/\bid: "([a-z-]+)"/g)) assert.ok(Object.values(panels).includes(id), `${id} has a gated control panel`);
+  // The one exception: the Time Allocation Tool has no admin side (its data is Salary Allocation's).
+  const noPanel = new Set(["time-allocation"]);
+  for (const [, id] of apps.matchAll(/\bid: "([a-z-]+)"/g)) {
+    if (noPanel.has(id)) continue;
+    assert.ok(Object.values(panels).includes(id), `${id} has a gated control panel`);
+  }
+  assert.ok(!/id: "time-allocation"[^}]*controlPanelUrl/.test(apps), "the Time Allocation Tool lists no control panel");
 });
 
 /* ---------------------------------------------------- partner_intel: QA round 2, the relay */
@@ -6731,6 +6737,67 @@ async function saEnv() {
 }
 const me = async (env, token, month) => { const r = await sa("me", saGet(`me?month=${month}`, token), env); return { status: r.status, body: await r.json() }; };
 
+/* The public Time Allocation Tool reads the Salary Allocation lists with no sign-in. */
+const timeAlloc = async (env, path) => {
+  const r = await workerModule.default.fetch(req(`/api/time-allocation/${path}`), { ...env, ASSETS: { fetch: async () => new Response("asset") } }, {});
+  return { status: r.status, body: await r.json() };
+};
+
+test("time_allocation: anyone can read names and project percents, and nothing else on the lists", async () => {
+  const t = await saEnv();
+  // An open position, a future change for Jillian, and a project made inactive since.
+  const data = JSON.parse(await t.env.BOX_KV.get("sa:data"));
+  data.people.push({ id: "open1", first: "", last: "", email: "", positionId: t.pos, teamId: "", managerId: "",
+    allocations: [{ from: "2026-01", lines: [{ projectId: t.lei, pct: 100 }] }] });
+  data.people.find((p) => p.id === t.jill).allocations.push({ from: "2026-12", lines: [{ projectId: t.unrest, pct: 100 }] });
+  data.projects.find((p) => p.id === t.lei).active = false;
+  await t.env.BOX_KV.put("sa:data", JSON.stringify(data));
+
+  const nov = await timeAlloc(t.env, "people?month=2026-11");
+  assert.equal(nov.status, 200, "no sign-in needed");
+  assert.deepEqual(nov.body.people, [
+    { name: "Brooke Lambert", allocation: [{ project: "4100 UnRest.", pct: 50 }, { project: "4170 CX LEI", pct: 50 }] },
+    { name: "Jillian Lee", allocation: [{ project: "4100 UnRest.", pct: 25 }, { project: "4170 CX LEI", pct: 75 }] },
+  ], "named people only, by name, projects by name, an inactive project still on an allocation shown");
+  const sent = JSON.stringify(nov.body);
+  for (const secret of ["conexusindiana.com", "Director, Operations", "c6", "c3", t.jill, t.lei, "open1"]) {
+    assert.ok(!sent.includes(secret), `${secret} must not reach the public page`);
+  }
+  const dec = await timeAlloc(t.env, "people?month=2026-12");
+  assert.deepEqual(dec.body.people.find((p) => p.name === "Jillian Lee").allocation, [{ project: "4100 UnRest.", pct: 100 }],
+    "a month uses the allocation in force that month");
+  assert.equal((await timeAlloc(t.env, "people?month=2026-13")).body.month.length, 7, "a bad month falls back to this month");
+});
+
+test("time_allocation: the route only reads, and only GET people answers", async () => {
+  const env = makeEnv();
+  const empty = await timeAlloc(env, "people?month=2026-11");
+  assert.deepEqual(empty.body.people, []);
+  assert.equal(await env.BOX_KV.get("sa:data"), null, "a public visit never creates the lists");
+  const post = await workerModule.default.fetch(req("/api/time-allocation/people", { method: "POST", body: "{}" }), { ...env, ASSETS: { fetch: async () => new Response("") } }, {});
+  assert.equal(post.status, 404);
+  assert.equal((await timeAlloc(env, "admin/data")).status, 404);
+});
+
+test("time_allocation: a month's working days are its weekdays less the holidays on the calendar", () => {
+  const holidays = [...SA_MOD.federalHolidays(2026)].map((h) => ({ name: h.name, start: h.date, end: "" }));
+  assert.equal(SA_MOD.workingDays(holidays, "2026-11"), 19, "21 weekdays, less Veterans Day and Thanksgiving");
+  assert.equal(SA_MOD.workingDays([], "2026-02"), 20);
+  assert.equal(SA_MOD.workingDays([{ name: "Office closed", start: "2026-12-24", end: "2026-12-27" }], "2026-12"), 21,
+    "23 weekdays less the two that fall on the 24th and 25th");
+});
+
+test("time_allocation: the tool is listed on Connector and public by default", async () => {
+  const apps = fs.readFileSync(path.join(path.dirname(SRC), "public", "apps.js"), "utf8");
+  assert.match(apps, /id: "time-allocation"[\s\S]*?baseUrl: "\/time-allocation"/);
+  const env = makeEnv();
+  const vis = await (await beta("app-visibility", req("/api/beta/app-visibility"), env)).json();
+  assert.equal(vis.visibility["time-allocation"], "public");
+  const page = fs.readFileSync(path.join(path.dirname(SRC), "public", "time-allocation", "index.html"), "utf8");
+  assert.match(page, /tier-gate\.js" data-app="time-allocation"/);
+  assert.ok(!page.includes("/access.js"), "the page needs no sign-in");
+});
+
 test("salary_allocation: worked hours split into whole hours that always add up to the hours worked", () => {
   assert.deepEqual(SACALC.split(164, [64, 20, 7, 5, 4]), [105, 33, 11, 8, 7], "164 hours: the three hours left over go to the largest remainders");
   assert.deepEqual(SACALC.split(176, [75, 25]), [132, 44]);
@@ -6816,7 +6883,7 @@ test("salary_allocation: staff see only their own allocation, by the email they 
     assert.equal((await t.post("admin/project", { name: "Sneaky", type: "c3" }, token)).status, 403);
   }
   assert.equal((await sa("admin/data", saGet("admin/data", t.admin), t.env)).status, 200);
-  assert.equal(fs.readFileSync(path.join(path.dirname(SRC), "src", "beta_auth.js"), "utf8").includes('"salary-allocation"]'), true, "an app admins can be given");
+  assert.match(fs.readFileSync(path.join(path.dirname(SRC), "src", "beta_auth.js"), "utf8"), /KNOWN_APP_IDS = \[[^\]]*"salary-allocation"/, "an app admins can be given");
 });
 
 test("salary_allocation: a change applies from the month it is saved for, so earlier months keep their split", async () => {
