@@ -4,7 +4,7 @@
  * pages can never drift out of sync with each other.
  *
  * Convention: every app's public-ready page lives at its own base path (`baseUrl`);
- * its control panel always lives at `<baseUrl>/control-panel` and is always gated by
+ * its control panel, if it has one, lives at `<baseUrl>/control-panel` and is always gated by
  * the shared beta-account system (see src/beta_auth.js) -- no app-specific passwords.
  * The `id` is what people are given in Settings: use access to the app, or admin of it
  * (its control panel). Each control panel page loads /access.js with its app's id.
@@ -90,5 +90,13 @@ const APPS = [
     description: "Staff only. Each person's salary split across projects, and their hours for the month split to match, with a possible schedule.",
     baseUrl: "/salary-allocation",
     controlPanelUrl: "/salary-allocation/control-panel",
+  },
+  {
+    // Reads the Salary Allocation lists (project percents only) and needs no sign-in. Its data is managed
+    // in the Salary Allocation control panel, so it has no control panel of its own: no controlPanelUrl.
+    id: "time-allocation",
+    name: "Time Allocation Tool",
+    description: "How a month's hours split across projects, from each person's current allocation.",
+    baseUrl: "/time-allocation",
   },
 ];

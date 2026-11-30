@@ -124,7 +124,7 @@
     }
     el("grid").innerHTML = mine.map(function (app) {
       var links = (canUse(me, app.id) ? '<a class="open" href="' + esc(app.baseUrl) + '">Open</a>' : "") +
-        (canAdmin(me, app.id) ? '<a class="cp" href="' + esc(app.controlPanelUrl) + '">Control panel</a>' : "");
+        (canAdmin(me, app.id) && app.controlPanelUrl ? '<a class="cp" href="' + esc(app.controlPanelUrl) + '">Control panel</a>' : "");
       return '<div class="app"><div>' +
         "<h2>" + esc(app.name) + "</h2>" +
         "<p>" + esc(app.description || "") + "</p>" +
