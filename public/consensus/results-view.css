@@ -1,0 +1,89 @@
+/* Consensus results, shared by the staff results page (control-panel/results.html) and the public
+   results link (shared/). One tab per question, so a reader never scrolls past every question. */
+:root {
+  color-scheme: light;
+  --page:#f9f9f7; --surface-1:#fcfcfb; --text-primary:#0b0b0b; --text-secondary:#52514e;
+  --text-muted:#898781; --border:rgba(11,11,11,0.10); --wash:rgba(11,11,11,0.04);
+  --accent:#2a78d6; --accent-soft:rgba(42,120,214,.10); --amber:#fbae40;
+  --good:#0ca30c; --good-bg:rgba(12,163,12,.08); --good-border:rgba(12,163,12,.3);
+  --warn:#93370d; --warn-bg:rgba(250,178,25,.12); --warn-border:rgba(250,178,25,.4);
+}
+@media (prefers-color-scheme: dark) { :root {
+  color-scheme: dark;
+  --page:#0d0d0d; --surface-1:#1a1a19; --text-primary:#fff; --text-secondary:#c3c2b7;
+  --text-muted:#898781; --border:rgba(255,255,255,0.10); --wash:rgba(255,255,255,0.06);
+  --accent:#3987e5; --accent-soft:rgba(57,135,229,.16);
+  --good:#0ca30c; --good-bg:rgba(12,163,12,.12); --good-border:rgba(12,163,12,.35);
+  --warn:#fab219; --warn-bg:rgba(250,178,25,.10); --warn-border:rgba(250,178,25,.35);
+} }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--text-primary);
+       font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+.wrap { max-width:820px; margin:0 auto; padding:32px 20px 64px; }
+header { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:6px; }
+h1 { font-size:20px; font-weight:650; margin:0; letter-spacing:-0.01em; }
+.sub { color:var(--text-secondary); font-size:12.5px; margin:4px 0 18px; }
+a.link { color:var(--accent); font-size:13px; text-decoration:none; }
+a.link:hover { text-decoration:underline; }
+.notice { margin:40px 0; padding:20px; border:1px solid var(--border); border-radius:12px;
+          background:var(--surface-1); font-size:14px; text-align:center; color:var(--text-secondary); }
+[hidden] { display:none !important; }
+
+/* ---- Question tabs. They stay at the top while the page scrolls. */
+.qtabs { position:sticky; top:0; z-index:5; display:flex; gap:6px; overflow-x:auto; scrollbar-width:none;
+         margin:0 -20px 20px; padding:10px 20px; background:var(--page); border-bottom:1px solid var(--border); }
+.qtabs::-webkit-scrollbar { display:none; }
+.qtab { flex:0 0 auto; min-width:48px; height:36px; padding:0 14px; border:1px solid var(--border); border-radius:999px;
+        background:var(--surface-1); color:var(--text-secondary); font:inherit; font-size:13.5px; font-weight:650;
+        cursor:pointer; transition:background-color .15s, color .15s, border-color .15s; }
+.qtab:hover { background:var(--wash); color:var(--text-primary); }
+.qtab[aria-selected="true"] { background:var(--accent); border-color:var(--accent); color:#fff; }
+.qtab:focus-visible { outline:3px solid var(--amber); outline-offset:2px; }
+.qtab .n { font-weight:500; opacity:.75; margin-left:4px; }
+
+.qpanel:focus { outline:none; }
+.qhead { margin:0 0 16px; }
+.eyebrow { font-size:11.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--text-muted); }
+.qpanel h2 { font-size:17px; font-weight:650; margin:4px 0 4px; letter-spacing:-0.005em; line-height:1.4; }
+.qmeta { font-size:12.5px; color:var(--text-muted); }
+.pager { display:flex; justify-content:space-between; gap:10px; margin-top:22px; }
+.pager button { background:none; border:1px solid var(--border); border-radius:999px; padding:7px 16px; font:inherit;
+                font-size:13px; font-weight:600; color:var(--accent); cursor:pointer; }
+.pager button:hover { background:var(--wash); }
+.pager .spacer { flex:1; }
+
+/* ---- A question's themes and boxes (unchanged from the single-page layout). */
+.theme { border:1px solid var(--border); border-radius:12px; padding:16px 18px; margin-bottom:12px; background:var(--surface-1); }
+.theme-head { display:flex; gap:10px; align-items:baseline; }
+.theme-num { flex:0 0 auto; font-size:13px; font-weight:700; color:var(--accent); width:20px; }
+.theme-summary { font-weight:700; font-size:14.5px; }
+.theme-details { margin:8px 0 0 30px; font-size:13.5px; color:var(--text-secondary); }
+.theme-details div { margin-bottom:3px; }
+.deepdive-toggle { margin:10px 0 0 30px; background:none; border:0; padding:0; cursor:pointer; color:var(--accent);
+                   font:inherit; font-size:12.5px; font-weight:600; display:flex; align-items:center; gap:5px; }
+.deepdive-toggle .chevron { display:inline-block; transition:transform .15s; font-size:10px; }
+.deepdive-toggle[aria-expanded="true"] .chevron { transform:rotate(90deg); }
+.deepdive-body { margin:8px 0 0 30px; font-size:13.5px; color:var(--text-secondary); padding-left:12px; border-left:2px solid var(--border); }
+.boxes { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:6px; }
+@media (max-width:600px) { .boxes { grid-template-columns:1fr; } }
+.box { border-radius:12px; padding:14px 16px; border:1px solid; }
+.box.good { background:var(--good-bg); border-color:var(--good-border); }
+.box.warn { background:var(--warn-bg); border-color:var(--warn-border); }
+.box h4 { margin:0 0 8px; font-size:11.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
+.box.good h4 { color:var(--good); }
+.box.warn h4 { color:var(--warn); }
+.box ul { margin:0; padding-left:18px; font-size:13px; }
+.box li { margin-bottom:5px; }
+.box li:last-child { margin-bottom:0; }
+.box p.empty { margin:0; font-size:12.5px; color:var(--text-muted); font-style:italic; }
+.no-responses { color:var(--text-muted); font-size:13px; font-style:italic; }
+
+/* ---- The respondents tab: one row per respondent, for the questions not sent to Claude. */
+.summary-wrap { border:1px solid var(--border); border-radius:12px; overflow-x:auto; background:var(--surface-1); }
+table.summary-table { width:100%; border-collapse:collapse; font-size:13px; }
+table.summary-table th, table.summary-table td { padding:9px 14px; text-align:left; border-bottom:1px solid var(--border); white-space:nowrap; }
+table.summary-table th { font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:var(--text-muted); font-weight:700; }
+table.summary-table td { color:var(--text-secondary); }
+table.summary-table tr:last-child td { border-bottom:0; }
+
+@media (prefers-reduced-motion:reduce) { .qtab, .deepdive-toggle .chevron { transition:none; } }

@@ -50,6 +50,13 @@ const SURVEY_PREFIX = "consensus:survey:";
 const PROGRESS_PREFIX = "consensus:progress:";
 const DISPATCH_PREFIX = "consensus:dispatch:";
 const DRAFT_PREFIX = "consensus:draft:";
+// A survey's public results link: consensus:share:<token> -> the survey id, while the link is on.
+const SHARE_PREFIX = "consensus:share:";
+const SHARE_TOKEN = /^[A-Za-z0-9_-]{24}$/;
+function newShareToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+}
 const DRAFT_TTL_DAYS = 60;
 const MAX_DRAFT_BYTES = 200_000;
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -236,6 +243,8 @@ function buildSurvey(id, body, existing) {
     updatedAt: now,
     analyzedAt: existing ? existing.analyzedAt : null,
     analyzedResponseCount: existing ? (existing.analyzedResponseCount || 0) : 0,
+    // Editing a survey keeps its public results link on.
+    shareToken: existing ? existing.shareToken || null : null,
   };
 }
 
@@ -803,6 +812,22 @@ export async function handleConsensusApi(route, request, env) {
     });
   }
 
+  // GET shared/<token> -> the survey's analyzed results, for its public results link
+  // (public/consensus/shared/). Works only while the link is on; nothing else about the survey is sent.
+  if (parts[0] === "shared" && parts.length === 2 && method === "GET") {
+    const gone = () => json({ error: "This results link is no longer shared." }, 404);
+    if (!SHARE_TOKEN.test(parts[1])) return gone();
+    const id = await env.BOX_KV.get(SHARE_PREFIX + parts[1]);
+    const survey = id ? await getSurvey(env, id) : null;
+    if (!survey || survey.shareToken !== parts[1]) return gone();
+    const file = env.ASSETS ? await env.ASSETS.fetch(new Request(new URL(`/consensus-results/${survey.id}.json`, request.url))) : null;
+    if (!file || !file.ok) return json({ error: "These results aren't ready yet. Check back after the survey is analyzed." }, 404);
+    let results;
+    try { results = await file.json(); } catch (e) { return json({ error: "These results could not be read." }, 502); }
+    return json({ surveyName: results.surveyName, generatedAt: results.generatedAt,
+                  questions: results.questions || [], summary: results.summary || null });
+  }
+
   // POST followup { surveyId, questionId, priorAnswers: [{prompt, answer}, ...],
   //                  completed: [{questionId, questionText, turns}, ...] }
   // -> { done: true } once this question's follow-up ceiling is hit OR Claude judges
@@ -1015,6 +1040,25 @@ export async function handleConsensusApi(route, request, env) {
     const survey = buildSurvey(parts[1], body, existing);
     await saveSurvey(env, survey);
     return json({ ok: true, survey });
+  }
+
+  // POST surveys/<id>/share -> { shareToken }: turns the public results link on, or returns the one that is on.
+  // POST surveys/<id>/share/stop -> { ok }: turns it off; the old link stops working.
+  if (parts[0] === "surveys" && parts[2] === "share" && method === "POST" && (parts.length === 3 || (parts.length === 4 && parts[3] === "stop"))) {
+    const survey = await getSurvey(env, parts[1]);
+    if (!survey) return json({ error: "Survey not found" }, 404);
+    if (parts.length === 4) {
+      if (survey.shareToken) await env.BOX_KV.delete(SHARE_PREFIX + survey.shareToken);
+      survey.shareToken = null;
+      await saveSurvey(env, survey);
+      return json({ ok: true });
+    }
+    if (!survey.shareToken) {
+      survey.shareToken = newShareToken();
+      await env.BOX_KV.put(SHARE_PREFIX + survey.shareToken, survey.id);
+      await saveSurvey(env, survey);
+    }
+    return json({ shareToken: survey.shareToken });
   }
 
   if (parts[0] === "surveys" && parts.length === 3 && parts[2] === "analyze" && method === "POST") {
