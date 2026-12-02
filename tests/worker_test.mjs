@@ -673,6 +673,93 @@ test("consensus: saved progress keeps which rule asked each follow-up, so a rule
   assert.deepEqual(back.draft.current.turns.map((t) => t.rule || ""), ["", "r-yes"]);
 });
 
+/* A survey's public results link. */
+const RESULTS = { surveyId: "SURVEY-ID", surveyName: "Hiring with referrals", generatedAt: "2026-11-10T16:12:17+00:00",
+  questions: [{ id: "q1", text: "Why referrals?", responseCount: 3, themes: [{ summary: "Trust", details: [], deepDive: "" }], consensus: ["Works"], needsMoreInfo: [] }],
+  summary: { columns: [{ id: "qc", text: "Company" }], rows: [{ answers: { qc: "Zoeller" } }] } };
+async function shareEnv(hasResults = true) {
+  const { env, token } = await signedInEnv();
+  let asked = "";
+  env.ASSETS = { fetch: async (r) => { asked = new URL(r.url).pathname; return hasResults ? okJson(RESULTS) : new Response("", { status: 404 }); } };
+  const created = await (await handleConsensusApi("surveys", jsonReq("/api/consensus/surveys", "POST", {
+    name: "Hiring with referrals", objective: "SECRET OBJECTIVE", questions: [{ text: "Why referrals?", context: "SECRET CONTEXT" }],
+  }, token), env)).json();
+  const id = created.survey.id;
+  const post = async (path) => { const r = await handleConsensusApi(path, jsonReq(`/api/consensus/${path}`, "POST", {}, token), env); return { status: r.status, body: await r.json() }; };
+  const open = async (t) => { const r = await handleConsensusApi(`shared/${t}`, req(`/api/consensus/shared/${t}`), env); return { status: r.status, body: await r.json() }; };
+  return { env, token, id, post, open, asked: () => asked };
+}
+
+test("consensus: a public results link opens the analyzed results with no sign-in, and nothing else about the survey", async () => {
+  const t = await shareEnv();
+  const made = await t.post(`surveys/${t.id}/share`);
+  assert.equal(made.status, 200);
+  assert.match(made.body.shareToken, /^[A-Za-z0-9_-]{24}$/);
+  assert.equal((await t.post(`surveys/${t.id}/share`)).body.shareToken, made.body.shareToken, "asking again returns the link that is on");
+  const opened = await t.open(made.body.shareToken);
+  assert.equal(opened.status, 200);
+  assert.equal(t.asked(), `/consensus-results/${t.id}.json`);
+  assert.deepEqual(Object.keys(opened.body).sort(), ["generatedAt", "questions", "summary", "surveyName"]);
+  assert.equal(opened.body.questions[0].themes[0].summary, "Trust");
+  const sent = JSON.stringify(opened.body);
+  for (const secret of ["SECRET OBJECTIVE", "SECRET CONTEXT", "SURVEY-ID", t.id]) assert.ok(!sent.includes(secret), `${secret} stays private`);
+});
+
+test("consensus: editing a survey keeps its public link on (bug risk: a save rebuilds the survey record)", async () => {
+  const t = await shareEnv();
+  const shareToken = (await t.post(`surveys/${t.id}/share`)).body.shareToken;
+  const r = await handleConsensusApi(`surveys/${t.id}`, jsonReq(`/api/consensus/surveys/${t.id}`, "PUT",
+    { name: "Renamed", questions: [{ text: "Why referrals?" }] }, t.token), t.env);
+  assert.equal((await r.json()).survey.shareToken, shareToken);
+  assert.equal((await t.open(shareToken)).status, 200);
+});
+
+test("consensus: turning a public link off stops it, and a new link is a different one", async () => {
+  const t = await shareEnv();
+  const first = (await t.post(`surveys/${t.id}/share`)).body.shareToken;
+  assert.equal((await t.post(`surveys/${t.id}/share/stop`)).status, 200);
+  const closed = await t.open(first);
+  assert.equal(closed.status, 404);
+  assert.match(closed.body.error, /no longer shared/);
+  const second = (await t.post(`surveys/${t.id}/share`)).body.shareToken;
+  assert.notEqual(second, first);
+  assert.equal((await t.open(first)).status, 404, "the old link stays off");
+  assert.equal((await t.open(second)).status, 200);
+  for (const bad of ["short", "constructor", "x".repeat(25), encodeURIComponent("a b".repeat(8))]) {
+    assert.equal((await t.open(bad)).status, 404, bad);
+  }
+});
+
+test("consensus: a link to a survey not analyzed yet says so; only Consensus admins can make or stop links", async () => {
+  const t = await shareEnv(false);
+  const shareToken = (await t.post(`surveys/${t.id}/share`)).body.shareToken;
+  const early = await t.open(shareToken);
+  assert.equal(early.status, 404);
+  assert.match(early.body.error, /aren't ready yet/);
+  const staff = await personSession(t.env, "staff@conexusindiana.com", { role: "user", apps: ["consensus"], appAdmin: [] });
+  for (const path of [`surveys/${t.id}/share`, `surveys/${t.id}/share/stop`]) {
+    assert.equal((await handleConsensusApi(path, jsonReq(`/api/consensus/${path}`, "POST", {}, staff), t.env)).status, 403, path);
+    assert.equal((await handleConsensusApi(path, jsonReq(`/api/consensus/${path}`, "POST", {}), t.env)).status, 401, `${path} signed out`);
+  }
+  const pub = JSON.stringify(await (await handleConsensusApi(`public/${t.id}`, req(`/api/consensus/public/${t.id}`), t.env)).json());
+  assert.ok(!pub.includes(shareToken), "the respondent page never sees the results link");
+});
+
+test("consensus: the results pages share one tabbed view, and the public page needs no sign-in", () => {
+  const dir = path.join(path.dirname(SRC), "public", "consensus");
+  const staff = fs.readFileSync(path.join(dir, "control-panel", "results.html"), "utf8");
+  const shared = fs.readFileSync(path.join(dir, "shared", "index.html"), "utf8");
+  for (const page of [staff, shared]) {
+    assert.match(page, /<script src="\/consensus\/results-view\.js"><\/script>/);
+    assert.match(page, /href="\/consensus\/results-view\.css"/);
+  }
+  assert.ok(!shared.includes("/access.js") && !shared.includes("beta-token"), "the public page asks for no sign-in");
+  assert.match(shared, /\/api\/consensus\/shared\//);
+  const view = fs.readFileSync(path.join(dir, "results-view.js"), "utf8");
+  assert.match(view, /role="tablist"/);
+  assert.match(view, /label: "Q" \+ \(i \+ 1\)/, "tabs read Q1, Q2, ...");
+});
+
 test("consensus: a survey needs a name and at least one question", async () => {
   const { env, token } = await signedInEnv();
   for (const body of [{ name: "", questions: [{ text: "q" }] }, { name: "x", questions: [] }]) {
